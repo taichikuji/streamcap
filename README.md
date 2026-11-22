@@ -1,7 +1,7 @@
 # StreamCap
 
 <p align="center"><img src="src/assets/logo.svg" width="150px" alt="StreamCap Logo" /><br/>
-<img src="https://img.shields.io/badge/license-MIT-green?logo=github" alt="MIT License" />
+<img src="https://img.shields.io/github/license/taichikuji/streamcap?logo=github" alt="GPL-3.0 License" />
 <img src="https://img.shields.io/github/package-json/v/taichikuji/streamcap?label=version&logo=github" alt="Version" />
 <img src="https://img.shields.io/github/last-commit/taichikuji/streamcap?logo=github" alt="Last Commit" />
 </p>
