@@ -20,21 +20,25 @@ class StreamCap {
   private el = {
     video: document.querySelector("#video") as HTMLVideoElement,
     fullscreen: document.querySelector("#fullscreen") as HTMLButtonElement,
+    unmute: document.querySelector("#unmute") as HTMLButtonElement,
     videoSel: document.querySelector("#videoDeviceSelect") as HTMLSelectElement,
     resolution: document.querySelector("#resolutionSelect") as HTMLSelectElement,
     framerate: document.querySelector("#framerateSelect") as HTMLSelectElement,
     audio: document.querySelector("#audioDeviceSelect") as HTMLSelectElement,
-    snapshot: document.querySelector("#snapshot") as HTMLElement,
-    record: document.querySelector("#record") as HTMLElement,
-    reset: document.querySelector("#reset") as HTMLElement,
-    status: document.querySelector("#status-message") as HTMLSpanElement,
+    snapshot: document.querySelector("#snapshot") as HTMLButtonElement,
+    record: document.querySelector("#record") as HTMLButtonElement,
+    recordLabel: document.querySelector("#record span") as HTMLSpanElement,
+    reset: document.querySelector("#reset") as HTMLButtonElement,
+    settings: document.querySelector("#capture-settings") as HTMLFieldSetElement,
+    placeholder: document.querySelector("#preview-placeholder") as HTMLParagraphElement,
+    status: document.querySelector("#status-message") as HTMLParagraphElement,
   };
 
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
   private blobs: Blob[] = [];
   private recStart = 0;
-  private recMime = "";
+  private statusTimer: number | undefined;
 
   private videoId = "";
   private audioId = "";
@@ -54,29 +58,21 @@ class StreamCap {
   // ── Init ────────────────────────────────────────────────────
 
   private async init() {
-    try {
-      this.status("Loading...", "loading");
-
+    await this.connect(async () => {
       if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error("Browser doesn't support media devices");
+        throw new Error("Camera access requires HTTPS or localhost and a supported browser");
 
       this.loadSettings();
 
       if (!this.videoId || !this.audioId || !(await this.deviceExists(this.videoId))) {
-        this.status("Detecting devices...", "loading");
+        this.status("Allow camera and microphone access when prompted", "loading");
         await this.pickDevices();
       }
 
-      this.status("Probing capabilities...", "loading");
+      this.status("Checking capture settings…", "loading");
       await this.probe();
-
-      this.status("Starting stream...", "loading");
       await this.startStream();
-
-      this.status("Ready", "success", 2000);
-    } catch (e: any) {
-      this.status(e.message || String(e), "error");
-    }
+    });
   }
 
   // ── Device selection ────────────────────────────────────────
@@ -146,44 +142,61 @@ class StreamCap {
 
   // ── Stream lifecycle ────────────────────────────────────────
 
-  private async startStream(): Promise<boolean> {
-    if (this.busy) return false;
+  private async connect(start: () => Promise<void>) {
+    if (this.busy || this.recording) return;
     this.busy = true;
+    this.updateControls();
 
     try {
-      const [w, h] = this.resolution.split("x").map(Number);
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          deviceId: { exact: this.videoId },
-          width: { ideal: w }, height: { ideal: h },
-          frameRate: { ideal: this.framerate },
-        },
-        audio: {
-          deviceId: { exact: this.audioId },
-          echoCancellation: false, autoGainControl: false, noiseSuppression: false,
-        },
-      });
-
+      await start();
+      this.status("Live preview", "success");
+    } catch (error) {
       this.stop();
-      this.stream = stream;
-
-      const settings = stream.getVideoTracks()[0].getSettings();
-      this.resolution = `${settings.width}x${settings.height}`;
-      this.framerate = settings.frameRate ? Math.round(settings.frameRate) : this.framerate;
-
-      const ready = new Promise<void>((r) => { this.el.video.onloadedmetadata = () => r(); });
-      this.el.video.srcObject = stream;
-      await ready;
-      this.el.video.muted = false;
-
-      this.setupRecorder();
-      this.updateUI();
-      this.save();
-      return true;
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        this.status("Allow camera and microphone access, then reload", "error");
+      } else {
+        this.status(error instanceof Error ? error.message : "Could not start the preview", "error");
+      }
     } finally {
       this.busy = false;
+      this.updateControls();
     }
+  }
+
+  private async startStream() {
+    this.status("Starting preview…", "loading");
+    const [w, h] = this.resolution.split("x").map(Number);
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        deviceId: { exact: this.videoId },
+        width: { ideal: w }, height: { ideal: h },
+        frameRate: { ideal: this.framerate },
+      },
+      audio: {
+        deviceId: { exact: this.audioId },
+        echoCancellation: false, autoGainControl: false, noiseSuppression: false,
+      },
+    });
+
+    this.stream = stream;
+    const video = this.el.video;
+    video.muted = false;
+    video.srcObject = stream;
+    try {
+      await video.play();
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "NotAllowedError") throw error;
+      video.muted = true;
+      await video.play();
+    }
+
+    const settings = stream.getVideoTracks()[0].getSettings();
+    this.resolution = `${settings.width}x${settings.height}`;
+    this.framerate = settings.frameRate ? Math.round(settings.frameRate) : this.framerate;
+
+    this.setupRecorder();
+    await this.updateUI();
+    this.save();
   }
 
   private stop() {
@@ -191,24 +204,8 @@ class StreamCap {
     this.el.video.srcObject = null;
     this.stream.getTracks().forEach((t) => t.stop());
     this.stream = null;
-  }
-
-  private async restart() {
-    if (this.recording) {
-      this.status("Stop recording first", "error", 3000);
-      return;
-    }
-    try {
-      this.status("Restarting...", "loading");
-      this.stop();
-      if (await this.startStream()) {
-        this.status("Stream restarted", "success", 2000);
-      } else {
-        this.status("Stream busy, try again", "error", 3000);
-      }
-    } catch (e: any) {
-      this.status(e.message || "Restart failed", "error");
-    }
+    this.recorder = null;
+    this.updateControls();
   }
 
   // ── Recording ───────────────────────────────────────────────
@@ -221,16 +218,14 @@ class StreamCap {
         "video/webm", "video/mp4",
       ].find((t) => MediaRecorder.isTypeSupported(t)) || "";
 
-      this.recMime = mime;
       const opts: MediaRecorderOptions = { videoBitsPerSecond: 8_000_000 };
       if (mime) opts.mimeType = mime;
 
-      this.recorder = new MediaRecorder(this.stream, opts);
-      this.recorder.ondataavailable = (e) => { if (e.data?.size) this.blobs.push(e.data); };
-      this.recorder.onstop = () => this.finishRecording();
-      this.recorder.onerror = () => {
-        this.recording = false;
-        this.el.record.classList.remove("recording");
+      const recorder = new MediaRecorder(this.stream, opts);
+      this.recorder = recorder;
+      recorder.ondataavailable = ({ data }) => { if (data.size) this.blobs.push(data); };
+      recorder.onstop = () => { void this.finishRecording(recorder.mimeType); };
+      recorder.onerror = () => {
         this.status("Recording error", "error");
       };
     } catch (e) {
@@ -240,65 +235,88 @@ class StreamCap {
   }
 
   private toggleRecord() {
-    if (this.recording) {
-      if (this.recorder?.state === "recording") this.recorder.stop();
-      this.recording = false;
-      this.el.record.classList.remove("recording");
-      this.status("Processing...", "loading");
-    } else {
-      if (!this.recorder || !this.stream) return;
-      if (this.recorder.state !== "inactive") this.setupRecorder();
-      this.blobs = [];
-      this.recStart = Date.now();
-      this.recorder!.start(500);
-      this.recording = true;
-      this.el.record.classList.add("recording");
-      this.status("Recording", "success", 2000);
+    const recorder = this.recorder;
+    if (!recorder || this.el.record.disabled) return;
+
+    try {
+      if (this.recording) {
+        recorder.stop();
+        this.status("Saving recording…", "loading");
+      } else {
+        this.recStart = performance.now();
+        recorder.start(500);
+        this.recording = true;
+        this.status("Recording", "success");
+      }
+    } catch {
+      this.status("Could not change recording state", "error");
     }
+    this.updateControls();
   }
 
-  private finishRecording() {
-    const dur = Date.now() - this.recStart;
-    const mime = this.recMime || "video/webm";
-    const ext = mime.includes("webm") ? "webm" : "mp4";
-    const blob = new Blob(this.blobs, { type: mime });
-    const name = `recording_${Date.now()}.${ext}`;
+  private async finishRecording(mime: string) {
+    this.updateControls();
+    const type = mime || this.blobs[0]?.type || "video/webm";
+    const webm = type.startsWith("video/webm");
+    const blob = new Blob(this.blobs, { type });
+    this.blobs = [];
 
-    if (mime.includes("webm")) {
-      try {
-        ysFixWebmDuration(blob, dur, (fixed: Blob) => {
-          this.download(URL.createObjectURL(fixed), name);
-          this.status("Saved", "success", 2000);
-        });
+    try {
+      if (!blob.size) {
+        this.status("No video was recorded", "error");
         return;
-      } catch { /* fall through */ }
+      }
+      const file = webm
+        ? await ysFixWebmDuration(blob, performance.now() - this.recStart, { logger: false }).catch(() => blob)
+        : blob;
+      this.download(URL.createObjectURL(file), `recording_${Date.now()}.${webm ? "webm" : "mp4"}`);
+      this.status("Recording saved", "success", 2000);
+    } finally {
+      this.recording = false;
+      this.updateControls();
+      if (this.stream?.getVideoTracks()[0]?.readyState === "ended") void this.deviceChanged();
     }
-    this.download(URL.createObjectURL(blob), name);
-    this.status("Saved", "success", 2000);
   }
 
   // ── UI ──────────────────────────────────────────────────────
 
-  private updateUI() {
-    const allRes = TEST_RESOLUTIONS.map(([w, h]) => {
-      const key = `${w}x${h}`;
-      return { value: key, label: key, selected: key === this.resolution, disabled: !this.modes.has(key) };
-    });
+  private updateControls() {
+    const ready = this.stream !== null && !this.busy;
+    const active = this.recorder?.state === "recording";
+    this.el.video.hidden = !ready;
+    this.el.placeholder.hidden = ready;
+    this.el.settings.disabled = this.busy || this.recording || !this.el.videoSel.value;
+    this.el.fullscreen.disabled = !ready;
+    this.el.unmute.hidden = !ready || !this.el.video.muted;
+    this.el.snapshot.disabled = !ready;
+    this.el.record.disabled = !ready || !this.recorder || (this.recording && !active);
+    this.el.record.toggleAttribute("data-recording", active);
+    this.el.recordLabel.textContent = active ? "Stop recording" : this.recording ? "Saving…" : "Record";
+    this.el.reset.disabled = this.recording;
+  }
+
+  private async updateUI() {
+    const resolutions = new Set(TEST_RESOLUTIONS.map(([w, h]) => `${w}x${h}`));
+    resolutions.add(this.resolution);
+    const allRes = Array.from(resolutions, (value) => ({
+      value,
+      label: value.replace("x", " × "),
+      selected: value === this.resolution,
+      disabled: value !== this.resolution && !this.modes.has(value),
+    }));
     this.fill(this.el.resolution, allRes);
 
     const fps = this.modes.get(this.resolution);
     const knownFps = new Set(TEST_FRAMERATES);
-    if (fps) fps.forEach((f) => knownFps.add(f));
+    fps?.forEach((f) => knownFps.add(f));
+    knownFps.add(this.framerate);
     const allFps = Array.from(knownFps).sort((a, b) => b - a).map((f) => ({
-      value: String(f), label: `${f} fps`, selected: f === this.framerate, disabled: !fps?.has(f),
+      value: String(f), label: `${f} fps`, selected: f === this.framerate,
+      disabled: f !== this.framerate && !fps?.has(f),
     }));
     this.fill(this.el.framerate, allFps);
 
-    if (fps && !fps.has(this.framerate)) {
-      this.framerate = this.bestFps(this.resolution);
-    }
-
-    navigator.mediaDevices.enumerateDevices().then((devs) => {
+    await navigator.mediaDevices.enumerateDevices().then((devs) => {
       const vids = devs.filter((d) => d.kind === "videoinput");
       this.fill(
         this.el.videoSel,
@@ -316,22 +334,13 @@ class StreamCap {
 
   private fill(
     sel: HTMLSelectElement,
-    opts: string[] | { value: string; label: string; selected?: boolean; disabled?: boolean }[],
-    selected?: string,
+    opts: { value: string; label: string; selected: boolean; disabled?: boolean }[],
   ) {
-    sel.innerHTML = "";
-    for (const o of opts) {
-      if (typeof o === "string") {
-        const el = new Option(o, o);
-        if (o === selected) el.selected = true;
-        sel.add(el);
-      } else {
-        const el = new Option(o.label, o.value);
-        if (o.selected) el.selected = true;
-        if (o.disabled) el.disabled = true;
-        sel.add(el);
-      }
-    }
+    sel.replaceChildren(...opts.map(({ label, value, selected, disabled }) => {
+      const option = new Option(label, value, false, selected);
+      option.disabled = disabled ?? false;
+      return option;
+    }));
   }
 
   // ── Screenshot ──────────────────────────────────────────────
@@ -369,13 +378,19 @@ class StreamCap {
   private download(url: string, name: string) {
     const a = document.createElement("a");
     a.href = url; a.download = name; a.click();
-    URL.revokeObjectURL(url);
+    if (url.startsWith("blob:")) window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   private status(msg: string, type: "loading" | "error" | "success", ms = 0) {
     const el = this.el.status;
-    el.textContent = msg; el.className = type; el.style.display = "inline";
-    if (ms > 0) setTimeout(() => { el.textContent = ""; el.style.display = "none"; }, ms);
+    window.clearTimeout(this.statusTimer);
+    el.textContent = msg;
+    el.dataset.state = type;
+    if (ms > 0) {
+      this.statusTimer = window.setTimeout(() => {
+        this.status(this.recording ? "Recording" : "Live preview", "success");
+      }, ms);
+    }
   }
 
   private save() { localStorage.setItem("settings", JSON.stringify(this.getSettings())); }
@@ -394,79 +409,99 @@ class StreamCap {
     } catch { /* no stored settings */ }
   }
 
-  private fs(el: HTMLElement) {
-    const f = el.requestFullscreen || (el as any).webkitRequestFullscreen;
-    f?.call(el);
+  private async fullscreen() {
+    const video = this.el.video as HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitRequestFullscreen?: () => void;
+    };
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.fullscreenEnabled) await video.requestFullscreen();
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      else if (video.webkitRequestFullscreen) video.webkitRequestFullscreen();
+      else this.status("Fullscreen is unavailable", "error");
+    } catch {
+      this.status("Fullscreen is unavailable", "error");
+    }
+  }
+
+  private async deviceChanged() {
+    if (this.busy || this.recording) return;
+    if (await this.deviceExists(this.videoId)) {
+      if (!this.busy) await this.updateUI();
+      return;
+    }
+
+    await this.connect(async () => {
+      this.status("Looking for a capture device…", "loading");
+      this.stop();
+      await this.pickDevices();
+      await this.probe();
+      await this.startStream();
+    });
   }
 
   // ── Events ──────────────────────────────────────────────────
 
   private listen() {
-    this.el.resolution.addEventListener("change", (e) => {
-      this.resolution = (e.target as HTMLSelectElement).value;
-      if (!this.modes.get(this.resolution)?.has(this.framerate))
-        this.framerate = this.bestFps(this.resolution);
-      this.save();
-      this.restart();
+    this.el.resolution.addEventListener("change", () => {
+      void this.connect(async () => {
+        this.resolution = this.el.resolution.value;
+        if (!this.modes.get(this.resolution)?.has(this.framerate)) {
+          this.framerate = this.bestFps(this.resolution);
+        }
+        this.stop();
+        await this.startStream();
+      });
     });
 
-    this.el.framerate.addEventListener("change", (e) => {
-      this.framerate = +((e.target as HTMLSelectElement).value);
-      this.save();
-      this.restart();
+    this.el.framerate.addEventListener("change", () => {
+      void this.connect(async () => {
+        this.framerate = Number(this.el.framerate.value);
+        this.stop();
+        await this.startStream();
+      });
     });
 
-    this.el.videoSel.addEventListener("change", async (e) => {
-      if (this.recording) { this.status("Stop recording first", "error", 3000); return; }
-      try {
-        this.videoId = (e.target as HTMLSelectElement).value;
-        this.save();
-        this.status("Probing new device...", "loading");
+    this.el.videoSel.addEventListener("change", () => {
+      void this.connect(async () => {
+        this.videoId = this.el.videoSel.value;
+        this.status("Checking capture settings…", "loading");
         this.stop();
         await this.probe();
-        this.resolution = this.modes.keys().next().value || "1920x1080";
+        this.resolution = this.modes.keys().next().value ?? "1920x1080";
         this.framerate = this.bestFps(this.resolution);
         await this.startStream();
-        this.status("Device changed", "success", 2000);
-      } catch (err: any) {
-        this.status(err.message || "Device switch failed", "error");
-      }
+      });
     });
 
-    this.el.audio.addEventListener("change", (e) => {
-      this.audioId = (e.target as HTMLSelectElement).value;
-      this.save();
-      this.restart();
+    this.el.audio.addEventListener("change", () => {
+      void this.connect(async () => {
+        this.audioId = this.el.audio.value;
+        this.stop();
+        await this.startStream();
+      });
     });
 
-    this.el.fullscreen.addEventListener("click", () => this.fs(this.el.video));
-    this.el.video.addEventListener("dblclick", () => {
-      document.fullscreenElement ? document.exitFullscreen() : this.fs(this.el.video);
-    });
+    this.el.fullscreen.addEventListener("click", () => { void this.fullscreen(); });
+    this.el.video.addEventListener("dblclick", () => { void this.fullscreen(); });
 
+    this.el.unmute.addEventListener("click", () => {
+      this.el.video.muted = false;
+      this.updateControls();
+    });
     this.el.snapshot.addEventListener("click", () => this.screenshot());
     this.el.record.addEventListener("click", () => this.toggleRecord());
 
-    this.el.reset.addEventListener("click", (e) => {
-      e.preventDefault();
-      if (confirm("Reset all settings?")) { localStorage.clear(); location.reload(); }
+    this.el.reset.addEventListener("click", () => {
+      if (confirm("Reset capture settings?")) {
+        localStorage.removeItem("settings");
+        location.reload();
+      }
     });
 
-    navigator.mediaDevices?.addEventListener("devicechange", async () => {
-      if (this.busy) return;
-      try {
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        if (!devs.some((d) => d.kind === "videoinput" && d.deviceId === this.videoId)) {
-          this.status("Device disconnected", "error");
-          this.stop();
-          await this.pickDevices();
-          await this.probe();
-          await this.startStream();
-        }
-        this.updateUI();
-      } catch (e: any) {
-        this.status(e.message || "Device recovery failed", "error");
-      }
+    navigator.mediaDevices?.addEventListener("devicechange", () => {
+      void this.deviceChanged();
     });
   }
 }

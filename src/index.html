@@ -3,83 +3,65 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
-    <!-- Primary Meta Tags -->
     <title>StreamCap - View, capture or record your webcam and game streams</title>
-    <meta name="title" content="StreamCap - View, capture or record your webcam and game streams">
-    <meta name="description" content="A lightweight, browser-based application for viewing, capturing and recording from your webcam or capture device.">
-    <meta name="keywords" content="capture card, game capture, streaming, recording, webcam, live feed">
-    <meta name="author" content="Ivan Perez">
-    
-    <!-- Theme Color for browsers -->
-    <meta name="theme-color" content="#8c579a">
-    
-    <!-- Open Graph / Facebook -->
+    <meta name="description" content="View, capture and record video from a webcam or capture card in your browser.">
+    <meta name="theme-color" content="#171619">
+
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://streamcap.netlify.app/">
     <meta property="og:title" content="StreamCap - View, capture or record your webcam and game streams">
-    <meta property="og:description" content="A lightweight, browser-based application for viewing, capturing and recording from your webcam or capture device.">
+    <meta property="og:description" content="View, capture and record video from a webcam or capture card in your browser.">
     <meta property="og:image" content="assets/logo.svg">
-    
-    <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image">
-    <meta property="twitter:url" content="https://streamcap.netlify.app/">
-    <meta property="twitter:title" content="StreamCap - View, capture or record your webcam and game streams">
-    <meta property="twitter:description" content="A lightweight, browser-based application for viewing, capturing and recording from your webcam or capture device.">
-    <meta property="twitter:image" content="assets/logo.svg">
-    
-    <!-- Favicon -->
+    <meta name="twitter:card" content="summary_large_image">
+
     <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
     <link rel="apple-touch-icon" href="assets/logo.svg">
-    
-    <!-- Stylesheets -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">
     <link rel="stylesheet" href="styles/styles.scss">
 </head>
 
 <body>
-    <div class="video-section">
-        <div class="wrapper">
-            <video autoplay playsinline muted id="video"></video>
-            <div class="controls-grid">
-                <div class="control" id="fullscreen"><i class="fa fa-expand"></i> Fullscreen</div>
+    <main class="workspace">
+        <header class="workspace-header">
+            <h1><img src="assets/logo.svg" alt="" width="28" height="28">StreamCap</h1>
+            <p id="status-message" role="status">Starting preview…</p>
+        </header>
 
-                <div class="video-settings-group">
-                    <div class="control" id="videoDevice">
-                        <i class="fa fa-video"></i>
-                        <select id="videoDeviceSelect"></select>
-                    </div>
-                    <div class="control" id="resolution">
-                        <i class="fa fa-desktop"></i>
-                        <select id="resolutionSelect"></select>
-                    </div>
-                    <div class="control" id="framerate">
-                        <i class="fa fa-film"></i>
-                        <select id="framerateSelect"></select>
-                    </div>
-                    <div class="control" id="audioDevice">
-                        <i class="fa fa-microphone"></i>
-                        <select id="audioDeviceSelect"></select>
-                    </div>
-                </div>
+        <div class="preview">
+            <video playsinline id="video" aria-label="Capture preview" hidden></video>
+            <p id="preview-placeholder">No video feed</p>
+        </div>
 
-                <div class="right-grid">
-                    <div class="control" id="snapshot"><i class="fa fa-camera"></i></div>
-                    <div class="control" id="record"><i class="fa fa-circle"></i></div>
-                </div>
+        <div class="controls">
+            <fieldset id="capture-settings" aria-label="Capture settings" disabled>
+                <label for="videoDeviceSelect">Video input
+                    <select id="videoDeviceSelect"><option value="">—</option></select>
+                </label>
+                <label for="resolutionSelect">Resolution
+                    <select id="resolutionSelect"><option value="">—</option></select>
+                </label>
+                <label for="framerateSelect">Frame rate
+                    <select id="framerateSelect"><option value="">—</option></select>
+                </label>
+                <label for="audioDeviceSelect">Audio input
+                    <select id="audioDeviceSelect"><option value="">—</option></select>
+                </label>
+            </fieldset>
+
+            <div class="actions">
+                <button type="button" id="fullscreen" disabled>Fullscreen</button>
+                <button type="button" id="unmute" hidden>Enable preview audio</button>
+                <button type="button" id="snapshot" disabled>Screenshot</button>
+                <button type="button" id="record" disabled><span>Record</span></button>
             </div>
         </div>
-    </div>
-    <footer class="bottom-text">
-        <span id="status-message"></span>
-        <a href="/github"><span style="color: #b9bbbe;">Made with <span style="color: #8c579a;">❤</span> by Taichikuji</span></a>
-        <span style="color: #b9bbbe;"> · </span>
-        <a href="/donate"><span style="color: #b9bbbe;">Consider donating!</span></a>
-        <span style="color: #b9bbbe;"> · </span>
-        <a href="#" id="reset"><span style="color: #8c579a;">Reset settings</span></a>
-    </footer>
+
+        <footer class="workspace-footer">
+            <a href="/github">Made by Taichikuji</a>
+            <a href="/donate">Donate</a>
+            <button type="button" id="reset">Reset settings</button>
+        </footer>
+    </main>
     <script type="module" src="scripts/script.ts"></script>
 </body>
 
